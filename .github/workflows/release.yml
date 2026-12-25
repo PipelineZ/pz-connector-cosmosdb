@@ -55,6 +55,10 @@ jobs:
           VERSION="$(ls packages/Pz.Connector.CosmosDb.*.nupkg | sed -E 's|.*/Pz\.Connector\.CosmosDb\.(.*)\.nupkg|\1|')"
           unzip -p "packages/Pz.Connector.CosmosDb.${VERSION}.nupkg" pz.connector.json | tee manifest.json
           grep -q '"runtime": "process"' manifest.json
+          unzip -Z1 "packages/Pz.Connector.CosmosDb.${VERSION}.nupkg" | tee files.txt
+          grep -qx 'runtimes/win-x64/native/Microsoft.Azure.Cosmos.ServiceInterop.dll' files.txt
+          grep -qx 'runtimes/linux-x64/native/libQueryPlanInterop.so' files.txt
+          grep -qx 'runtimes/linux-arm64/native/libQueryPlanInterop.so' files.txt
           grep -q '"name": "cosmosdb"' manifest.json
           for cap in ColumnPruning BoundedWindow InclusiveWatermarkBound Merge; do
             grep -q "\"${cap}\"" manifest.json

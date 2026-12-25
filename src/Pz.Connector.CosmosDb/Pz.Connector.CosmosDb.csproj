@@ -27,4 +27,16 @@
     <InternalsVisibleTo Include="Pz.Connector.CosmosDb.Tests" />
   </ItemGroup>
 
+  <!-- The Cosmos DB package hands its Windows native libraries to every publish as plain content. The
+       single-file bundler then drops them from a Windows binary, with only a warning, and no other
+       platform can use them. So they ship beside the Windows executable, and nowhere else. -->
+  <Target Name="ShipCosmosNativeLibraries" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(RuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <_CosmosNative Include="@(ResolvedFileToPublish)"
+                     Condition="$([System.String]::Copy('%(FullPath)').Replace('\', '/').ToLowerInvariant().Contains('/microsoft.azure.cosmos/')) and $([System.String]::Copy('%(FullPath)').Replace('\', '/').Contains('/runtimes/win-x64/native/'))" />
+      <ResolvedFileToPublish Remove="@(_CosmosNative)" />
+      <ResolvedFileToPublish Include="@(_CosmosNative)" ExcludeFromSingleFile="true" Condition="$(RuntimeIdentifier.StartsWith('win'))" />
+    </ItemGroup>
+  </Target>
+
 </Project>
