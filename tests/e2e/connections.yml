@@ -10,6 +10,15 @@ cosmos:
     orders_in:
       read:
         container: orders_in
+    orders_feed:
+      read:
+        container: orders_in
+        change_feed: true
+    orders_copy:
+      write:
+        container: orders_copy
+        strategy: merge
+        keys: [id, region]
     orders_out:
       write:
         container: orders_out

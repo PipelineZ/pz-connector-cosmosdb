@@ -6,6 +6,7 @@ connection:
   connection_mode: gateway
 read:
   dataset: orders_in
+  change_feed: true # a connector that saves positions must be probed with a read that has one
 write:
   output: e2e_probe
   mode: append

@@ -61,7 +61,7 @@ jobs:
           unzip -p "${PKG}" pz.connector.json | tee manifest.json
           grep -q '"runtime": "process"' manifest.json
           grep -q '"name": "cosmosdb"' manifest.json
-          for cap in ColumnPruning BoundedWindow InclusiveWatermarkBound Merge ReportsStats; do
+          for cap in ColumnPruning BoundedWindow InclusiveWatermarkBound Merge ReportsStats SyncState; do
             grep -q "\"${cap}\"" manifest.json
           done
           ! grep -q '"ReplaceWrites"' manifest.json
@@ -85,6 +85,7 @@ jobs:
             mkdb e2e;
             mkcon orders_in /region --database=e2e;
             mkcon orders_out /region --database=e2e;
+            mkcon orders_copy /region --database=e2e;
             mkcon e2e_probe /value --database=e2e;
             mkitem -container orders_in --database=e2e "{\"id\":\"1\",\"region\":\"eu\",\"n\":1,\"name\":\"ann\",\"tags\":[\"a\"],\"address\":{\"city\":\"Paris\"}}";
             mkitem -container orders_in --database=e2e "{\"id\":\"2\",\"region\":\"eu\",\"n\":2,\"name\":\"bob\",\"tags\":[\"b\",\"c\"],\"address\":{\"city\":\"Rome\"}}";
@@ -104,7 +105,7 @@ jobs:
           # Ambient Azure identity reaches the connector process only because the package declares it.
           jq -e '.ambientIdentity == ["azure"]' "${PKG_DIR}/pz.connector.json"
           grep -q "receives host identity: azure" restore.log
-          pz run
+          pz run relay
           jq -e '[.nodes[] | select(.connector=="cosmosdb")] | (length == 2) and (map(.remote.requests > 0) | all)' "$(ls -td .pz/runs/*/ | head -n 1)run_results.json"
           count() { docker exec cosmos cosmoshell.sh -c "query \"SELECT VALUE COUNT(1) FROM c\" --database=e2e --container=orders_out" | tr -dc '0-9'; }
           # cosmoshell's `query` wraps results as {"type":"item","values":[...]} and pretty-prints
@@ -120,6 +121,15 @@ jobs:
           jq -e '([.values[] | select(.name=="bob")][0].tags | fromjson) == ["b","c"]' out.json
           # Append with explicit ids is at-least-once by contract but a re-run of the same ids is a
           # 409 conflict the connector reports, so the second run fails: assert that honestly.
-          ! pz run
+          ! pz run relay
+          # The change feed: everything, then nothing, then only the document that changed.
+          pz run changes | tee run1.txt
+          grep -qE 'orders_feed 3 rows' run1.txt
+          pz run changes | tee run2.txt
+          grep -qE 'orders_feed 0 rows' run2.txt
+          docker exec cosmos cosmoshell.sh -c 'mkitem -container orders_in --database=e2e "{\"id\":\"4\",\"region\":\"us\",\"n\":4,\"name\":\"dee\",\"tags\":[],\"address\":{\"city\":\"Bonn\"}}"'
+          pz run changes | tee run3.txt
+          grep -qE 'orders_feed 1 rows' run3.txt
+          test "$(docker exec cosmos cosmoshell.sh -c "query \"SELECT VALUE COUNT(1) FROM c\" --database=e2e --container=orders_copy" | tr -dc '0-9')" = "4"
           pz connector test "${PKG_DIR}" --config probe.yml | tee report.txt
           ! grep -q '^FAIL' report.txt

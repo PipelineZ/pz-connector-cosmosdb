@@ -25,7 +25,8 @@ public sealed class CosmosConnector : IConnector, ISourceConnector, ISinkConnect
 
     public ConnectorCapabilities Capabilities =>
         ConnectorCapabilities.ColumnPruning | ConnectorCapabilities.BoundedWindow | ConnectorCapabilities.InclusiveWatermarkBound
-        | ConnectorCapabilities.Merge | ConnectorCapabilities.ReportsStats | ConnectorCapabilities.NestedTypes;
+        | ConnectorCapabilities.Merge | ConnectorCapabilities.ReportsStats | ConnectorCapabilities.NestedTypes
+        | ConnectorCapabilities.SyncState;
 
     public string ConnectionConfigSchema => """
         { "type": "object", "required": ["database", "auth"], "properties": {
@@ -51,6 +52,7 @@ public sealed class CosmosConnector : IConnector, ISourceConnector, ISinkConnect
             "sample_size": { "type": "integer", "minimum": 1, "maximum": 100000 },
             "page_size": { "type": "integer", "minimum": 1, "maximum": 10000 },
             "partitions": { "type": ["string", "integer"] },
+            "change_feed": { "type": "boolean" },
             "columns": { "type": "object", "additionalProperties": { "type": "string" } } },
           "additionalProperties": false }
         """;

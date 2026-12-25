@@ -7,10 +7,11 @@ namespace Pz.Connector.CosmosDb;
 /// <summary>Per-dataset read options: <c>container</c> (defaults to the entity name), <c>query</c>
 /// (a Cosmos DB SQL query; default <c>SELECT * FROM c</c>), <c>fields</c> (a declared schema, path to
 /// type), <c>sample_size</c> (documents inspected when inferring), <c>page_size</c> (items per query
-/// page), and <c>partitions</c> (<c>auto</c> = one per feed range, or a count). A declared schema
+/// page), <c>partitions</c> (<c>auto</c> = one per feed range, or a count), and <c>change_feed</c> (read
+/// only what changed since the last run). A declared schema
 /// replaces inference entirely.</summary>
 internal sealed record CosmosDatasetConfig(
-    string Container, string? Query, IReadOnlyList<ColumnSpec>? Fields, int SampleSize, int PageSize, int? Partitions)
+    string Container, string? Query, IReadOnlyList<ColumnSpec>? Fields, int SampleSize, int PageSize, int? Partitions, bool ChangeFeed = false)
 {
     public const int DefaultSampleSize = 1000;
     public const int MaxSampleSize = 100_000;
@@ -19,7 +20,7 @@ internal sealed record CosmosDatasetConfig(
 
     // "columns" is the engine's own: it stamps a dataset's declared columns: contract into the
     // options of every spec. The plan itself still comes from fields: or inference.
-    private static readonly string[] KnownKeys = ["container", "query", "fields", "sample_size", "page_size", "partitions", "columns"];
+    private static readonly string[] KnownKeys = ["container", "query", "fields", "sample_size", "page_size", "partitions", "change_feed", "columns"];
 
     public static CosmosDatasetConfig? Parse(DatasetSpec spec, List<string> errors)
     {
@@ -72,7 +73,25 @@ internal sealed record CosmosDatasetConfig(
             }
         }
 
-        return errors.Count == start ? new CosmosDatasetConfig(container, query, fields, sampleSize, pageSize, partitions) : null;
+        var changeFeed = false;
+        if (spec.Options.TryGetValue("change_feed", out var feedRaw) && feedRaw is not null)
+        {
+            if (feedRaw is bool flag || bool.TryParse(feedRaw.ToString(), out flag))
+            {
+                changeFeed = flag;
+            }
+            else
+            {
+                errors.Add($"{prefix}: 'change_feed' must be true or false");
+            }
+        }
+
+        if (changeFeed && (query is not null || partitions is not null))
+        {
+            errors.Add($"{prefix}: 'change_feed' reads the whole container in one partition; remove '{(query is not null ? "query" : "partitions")}' and filter in the pipeline");
+        }
+
+        return errors.Count == start ? new CosmosDatasetConfig(container, query, fields, sampleSize, pageSize, partitions, changeFeed) : null;
     }
 
     private static IReadOnlyList<ColumnSpec>? ParseFields(object raw, string prefix, List<string> errors)

@@ -17,6 +17,8 @@ internal sealed class CosmosPartition(
     CosmosConnectionConfig connection, Container container, CosmosDatasetConfig dataset, ColumnPlan plan,
     QueryDefinition query, IReadOnlyList<FeedRange> ranges, DatasetSpec spec, ILogger logger) : IDatasetPartition
 {
+    private readonly CosmosPages _pages = new(connection);
+
     public async IAsyncEnumerable<RecordBatch> ReadAsync(BatchOptions options, [EnumeratorCancellation] CancellationToken ct)
     {
         var context = $"dataset '{spec.Dataset}': reading '{dataset.Container}'";
@@ -32,15 +34,10 @@ internal sealed class CosmosPartition(
             while (iterator.HasMoreResults)
             {
                 ct.ThrowIfCancellationRequested();
-                using var page = await NextPageAsync(iterator, context, stats, ct).ConfigureAwait(false);
+                using var page = await _pages.NextAsync(iterator, context, stats, ct).ConfigureAwait(false);
                 pages++;
-                using var document = await ParsePageAsync(page, context, ct).ConfigureAwait(false);
-                if (!document.RootElement.TryGetProperty("Documents", out var documents))
-                {
-                    throw CosmosErrors.Fatal($"{context}: the query response carried no 'Documents' array", connection.Redactor);
-                }
-
-                foreach (var item in documents.EnumerateArray())
+                using var document = await _pages.ParseAsync(page, context, ct).ConfigureAwait(false);
+                foreach (var item in _pages.Documents(document, context))
                 {
                     builder.Append(item);
                     rows++;
@@ -58,48 +55,5 @@ internal sealed class CosmosPartition(
         }
 
         logger.LogDebug("cosmosdb: dataset {Dataset}: {Rows} documents in {Pages} pages over {Ranges} feed range(s)", spec.Dataset, rows, pages, ranges.Count);
-    }
-
-    /// <summary>The page body, classified like every other failure: a truncated or non-JSON
-    /// response is the service's text reaching us, so it goes through the redactor and the
-    /// connector prefix rather than out as a raw <see cref="JsonException"/>.</summary>
-    private async Task<JsonDocument> ParsePageAsync(ResponseMessage page, string context, CancellationToken ct)
-    {
-        try
-        {
-            return await JsonDocument.ParseAsync(page.Content, cancellationToken: ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            throw CosmosErrors.Wrap(ex, connection.Redactor, context);
-        }
-    }
-
-    private async Task<ResponseMessage> NextPageAsync(FeedIterator iterator, string context, IConnectorStats stats, CancellationToken ct)
-    {
-        ResponseMessage page;
-        try
-        {
-            page = await iterator.ReadNextAsync(ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            if (ex is CosmosException cosmos)
-            {
-                CosmosStats.ReportThrottle(cosmos, stats);
-            }
-
-            throw CosmosErrors.Wrap(ex, connection.Redactor, context);
-        }
-
-        CosmosStats.Report(page, 0, stats);
-        if (!page.IsSuccessStatusCode)
-        {
-            var failure = CosmosErrors.FromResponse(page, connection.Redactor, context);
-            page.Dispose();
-            throw failure;
-        }
-
-        return page;
     }
 }

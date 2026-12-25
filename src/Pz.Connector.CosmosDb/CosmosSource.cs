@@ -11,7 +11,7 @@ namespace Pz.Connector.CosmosDb;
 /// inferred from a sample, the engine's watermark bounds become a range on the cursor, pruning
 /// narrows the projection, and the container's feed ranges become the partitions. No native scan:
 /// DuckDB cannot speak the Cosmos DB protocol.</summary>
-internal sealed class CosmosSource(CosmosConnectionConfig connection, CosmosClient client, ILogger logger) : ISource
+internal sealed class CosmosSource(CosmosConnectionConfig connection, CosmosClient client, ILogger logger) : ISource, INaturalReadShapeSource
 {
     private readonly Database _database = client.GetDatabase(connection.Database);
     private readonly Dictionary<string, ColumnPlan> _plans = new(StringComparer.Ordinal);
@@ -24,6 +24,11 @@ internal sealed class CosmosSource(CosmosConnectionConfig connection, CosmosClie
         return new DatasetSchema(plan.Schema);
     }
 
+    /// <summary>Plan-time and offline. A config that does not parse reads as full here, and the read itself
+    /// reports what is wrong with it.</summary>
+    public NaturalReadShape GetNaturalReadShape(DatasetSpec spec) =>
+        CosmosDatasetConfig.Parse(spec, []) is { ChangeFeed: true } ? NaturalReadShape.Feed : NaturalReadShape.Full;
+
     public bool TryGetNativeScan(DatasetSpec spec, [NotNullWhen(true)] out NativeScan? scan)
     {
         scan = null;
@@ -35,6 +40,11 @@ internal sealed class CosmosSource(CosmosConnectionConfig connection, CosmosClie
         var dataset = ParseDataset(spec);
         var plan = await PlanAsync(dataset, spec, ct).ConfigureAwait(false);
         var projected = plan.Project(hints.Columns);
+        if (dataset.ChangeFeed)
+        {
+            return [new CosmosChangeFeedPartition(connection, _database.GetContainer(dataset.Container), dataset, projected, spec, logger)];
+        }
+
         var query = CosmosQueryBuilder.Read(dataset, projected, spec, connection.Redactor);
         var container = _database.GetContainer(dataset.Container);
         var ranges = await FeedRangesAsync(container, dataset, spec, ct).ConfigureAwait(false);
