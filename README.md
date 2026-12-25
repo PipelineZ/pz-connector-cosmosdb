@@ -104,6 +104,7 @@ database.
         sample_size: 1000                     # optional; documents inspected for inference (1..100000)
         page_size: 1000                       # optional; items per query page (1..10000)
         partitions: auto                      # optional; auto (one per feed range) | an integer 1..N
+        change_feed: true                     # optional; read only what changed since the last run
 ```
 
 **Declared schema.** `fields:` maps a JSON path (dotted for nested objects) to a type: `string`,
@@ -156,6 +157,21 @@ and ignored — the plan always comes from `fields:` or inference.
 partitions). An integer `N` below the feed-range count assigns ranges to `N` pz partitions
 round-robin; `N` at or above the count behaves as `auto` (never an error). `page_size` sets the
 per-page item count (`MaxItemCount`).
+
+**Change feed.** With `change_feed: true`, the first run reads every document and each later run only those
+created or changed since. pz saves the position after the run's writes succeed, so a failed run reads the
+same changes again; `pz run --full-refresh` starts over. Load it with `strategy: merge` on your keys:
+
+- **Deletes do not appear.** Neither does a document's history: one changed twice between two runs arrives
+  once, in its latest version.
+- `query:` and `partitions:` cannot be combined with it, nor can a `sync:` block or `watermark()`. Filter in
+  the pipeline.
+- A container that is written to without a pause has no end to its feed. The read then stops after 100 pages
+  in a row of documents newer than the read itself, and the next run goes on from there.
+- The saved position belongs to the container. If you delete and recreate it, run once with
+  `--full-refresh`.
+
+It needs no feature switched on and works with every consistency level.
 
 **Column pruning.** With the default query, the engine's wanted columns become
 `SELECT c["a"], c["b"], c["id"] FROM c` — the distinct top-level segments of the wanted paths,
