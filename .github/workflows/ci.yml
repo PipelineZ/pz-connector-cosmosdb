@@ -53,7 +53,7 @@ jobs:
           # pack this self-contained build needs (NETSDK1112).
           dotnet restore src/Pz.Connector.CosmosDb -r linux-x64
           dotnet publish src/Pz.Connector.CosmosDb -c Release -r linux-x64 --no-restore
-          dotnet pack src/Pz.Connector.CosmosDb -c Release -o packages
+          dotnet pack src/Pz.Connector.CosmosDb -c Release -p:PzRuntimeIdentifiers=linux-x64 -o packages
           ls packages
           VERSION="$(ls packages/Pz.Connector.CosmosDb.*.nupkg | sed -E 's|.*/Pz\.Connector\.CosmosDb\.(.*)\.nupkg|\1|')"
           echo "PKG_VERSION=${VERSION}" >> "$GITHUB_ENV"
